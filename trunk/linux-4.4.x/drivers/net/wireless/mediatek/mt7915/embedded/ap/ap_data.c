@@ -3196,12 +3196,17 @@ INT ap_rx_pkt_allowed(RTMP_ADAPTER *pAd, struct wifi_dev *wdev, RX_BLK *pRxBlk)
 			pEntry = MacTableLookup(pAd, pRxBlk->Addr2);
 
 		if (pEntry && IS_ENTRY_A4(pEntry)) {
-			MAC_TABLE_ENTRY *pMovedEntry = NULL;
+			STA_TR_ENTRY *a4_tr_entry = &pAd->tr_ctl.tr_entry[pEntry->wcid];
 			UINT16 ProtoType = 0;
 			UINT32 ARPSenderIP = 0;
 			UCHAR *Pos = (pRxBlk->pData + 12);
-			BOOLEAN bTAMatchSA = MAC_ADDR_EQUAL(pEntry->Addr, pRxBlk->Addr4);
 
+			if (!a4_tr_entry || (a4_tr_entry->PortSecured != WPA_802_1X_PORT_SECURED)) {
+				MTWF_LOG(DBG_CAT_ALL, DBG_SUBCAT_ALL, DBG_LVL_ERROR,
+					 ("4-address frame from unsecured peer "MACSTR"\n",
+					 MAC2STR(pEntry->Addr)));
+				return FALSE;
+			}
 			/* MTWF_LOG(DBG_CAT_ALL, DBG_SUBCAT_ALL, DBG_LVL_WARN,
 				("APRxPktAllow: wdev_idx=0x%x, wdev_type=0x%x, func_idx=0x%x Recvd MWDS Pkt\n",
 				pEntry->wdev->wdev_idx,pEntry->wdev->wdev_type,pEntry->wdev->func_idx);
@@ -3220,41 +3225,6 @@ INT ap_rx_pkt_allowed(RTMP_ADAPTER *pAd, struct wifi_dev *wdev, RX_BLK *pRxBlk)
 			if (ProtoType == 0x0806) /* ETH_P_ARP */
 				NdisCopyMemory(&ARPSenderIP, (Pos + 16), 4);
 
-			/*
-			   It means this source entry has moved to another one and hidden behind it.
-			   So delete this source entry!
-			*/
-			if (!bTAMatchSA) { /* TA isn't same with SA case*/
-				pMovedEntry = MacTableLookup(pAd, pRxBlk->Addr4);
-				if (pMovedEntry
-#ifdef AIR_MONITOR
-					&& !IS_ENTRY_MONITOR(pMovedEntry)
-#endif /* AIR_MONITOR */
-					&& IS_ENTRY_CLIENT(pMovedEntry)
-			) {
-				/*
-				MTWF_LOG(DBG_CAT_ALL, DBG_SUBCAT_ALL, DBG_LVL_OFF,
-				("APRxPktAllow: AP found a entry(%02X:%02X:%02X:%02X:%02X:%02X) who has moved to another side! Delete it from MAC table.\n",
-				PRINT_MAC(pMovedEntry->Addr)));
-				*/
-
-#ifdef WH_EVENT_NOTIFIER
-				{
-					EventHdlr pEventHdlrHook = NULL;
-
-					pEventHdlrHook = GetEventNotiferHook(WHC_DRVEVNT_STA_LEAVE);
-					if (pEventHdlrHook && pMovedEntry->wdev)
-						pEventHdlrHook(pAd, pMovedEntry->wdev, pMovedEntry->Addr, pMovedEntry->wdev->channel);
-				}
-#endif /* WH_EVENT_NOTIFIER */
-#ifdef MAP_R2
-				if (IS_MAP_ENABLE(pAd) && IS_MAP_R2_ENABLE(pAd))
-					wapp_handle_sta_disassoc(pAd, pMovedEntry->wcid, REASON_DEAUTH_STA_LEAVING);
-#endif
-
-				mac_entry_delete(pAd, pMovedEntry);
-			}
-		}
 			a4_proxy_update(pAd, pEntry->func_tb_idx, pEntry->wcid, pRxBlk->Addr4, ARPSenderIP);
 		} else {
 #if defined(CONFIG_BS_SUPPORT) || defined(CONFIG_MAP_SUPPORT)
